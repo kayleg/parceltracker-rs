@@ -11,12 +11,13 @@ use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
     widgets::{
-        Block, BorderType, Borders, Cell, Paragraph, Row, Scrollbar, ScrollbarOrientation,
+        Block, BorderType, Borders, Cell, Clear, Paragraph, Row, Scrollbar, ScrollbarOrientation,
         ScrollbarState, Table, TableState, Wrap,
     },
     Frame, Terminal,
 };
 use std::io;
+use std::collections::HashSet;
 use std::sync::mpsc;
 
 use crate::api::Client;
@@ -69,11 +70,13 @@ enum Command {
     ItemStart(usize),
     ItemDone(usize, Box<Parcel>, Option<String>),
     Complete,
+    AddedUpdated(Box<Parcel>, Option<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum InputMode {
-    Add,
+    AddTracking,
+    AddDescription,
     Rename,
 }
 
@@ -97,6 +100,9 @@ pub struct App {
     pub row_errors: Vec<Option<String>>,
     input_mode: Option<InputMode>,
     input_buffer: String,
+    add_tracking: String,
+    input_error: Option<String>,
+    updating_added: HashSet<String>,
 }
 
 impl App {
@@ -141,6 +147,9 @@ impl App {
             row_errors: Vec::new(),
             input_mode: None,
             input_buffer: String::new(),
+            add_tracking: String::new(),
+            input_error: None,
+            updating_added: HashSet::new(),
         })
     }
 
@@ -196,7 +205,7 @@ impl App {
             }
 
             if last_tick.elapsed() >= tick_rate {
-                if self.is_updating {
+                if self.is_updating || !self.updating_added.is_empty() {
                     self.spinner_tick = (self.spinner_tick + 1) % 10;
                 }
                 last_tick = std::time::Instant::now();
@@ -304,26 +313,10 @@ impl App {
             let _ = command_tx.send(Command::ItemStart(idx));
 
             let mut updated_parcel = parcel.clone();
-            // Same tiering as `parceltracker update`: first-party carrier
-            // API when configured, 17track otherwise or on failure.
-            let result =
-                match crate::carriers::for_carrier(&updated_parcel.resolved_carrier(), &config) {
-                    Some(provider) => {
-                        match provider.track(&http, &updated_parcel.tracking_number).await {
-                            Ok(info) => Ok(info),
-                            Err(_) => client.get_tracking_info(&updated_parcel).await,
-                        }
-                    }
-                    None => client.get_tracking_info(&updated_parcel).await,
-                };
-            let err = match result {
-                Ok(info) => {
-                    updated_parcel.tracking_info = Some(info);
-                    updated_parcel.last_updated = Some(chrono::Utc::now());
-                    None
-                }
-                Err(e) => Some(e.to_string()),
-            };
+            let err = crate::tracking::fetch_parcel(&mut updated_parcel, &http, &client, &config)
+                .await
+                .err()
+                .map(|e| e.to_string());
 
             let _ = command_tx.send(Command::ItemDone(idx, Box::new(updated_parcel), err));
         }
@@ -333,8 +326,36 @@ impl App {
         Ok(())
     }
 
+    fn update_added_parcel(&mut self, parcel: Parcel, command_tx: mpsc::Sender<Command>) {
+        self.updating_added.insert(parcel.id.clone());
+        self.message = Some("Parcel added — fetching tracking information…".to_string());
+        tokio::spawn(async move {
+            let mut parcel = parcel;
+            let result = crate::tracking::fetch_new_parcel(&mut parcel).await;
+            let _ = command_tx.send(Command::AddedUpdated(
+                Box::new(parcel),
+                result.err().map(|e| e.to_string()),
+            ));
+        });
+    }
+
     fn handle_command(&mut self, cmd: Command) -> Result<()> {
         match cmd {
+            Command::AddedUpdated(updated, err) => {
+                self.updating_added.remove(&updated.id);
+                // Match by ID: the list may have changed while the request ran.
+                if let Some(index) = self.parcels.iter().position(|p| p.id == updated.id) {
+                    self.parcels[index].tracking_info = updated.tracking_info;
+                    self.parcels[index].last_updated = updated.last_updated;
+                    self.row_errors.resize(self.parcels.len(), None);
+                    self.message = Some(match &err {
+                        Some(error) => format!("Parcel added; tracking update failed: {}", error),
+                        None => "Parcel added and tracking updated".to_string(),
+                    });
+                    self.row_errors[index] = err;
+                    save_parcels(&self.parcels)?;
+                }
+            }
             Command::Start(total) => {
                 self.is_updating = true;
                 self.parcels_to_update = total;
@@ -386,49 +407,50 @@ impl App {
                         KeyCode::Esc => {
                             self.input_mode = None;
                             self.input_buffer.clear();
+                            self.add_tracking.clear();
+                            self.input_error = None;
                         }
                         KeyCode::Backspace => {
                             self.input_buffer.pop();
                         }
                         KeyCode::Enter => {
                             match mode {
-                                InputMode::Add => {
-                                    let trimmed = self.input_buffer.trim();
-                                    if trimmed.is_empty() {
-                                        self.message = Some("Add cancelled".to_string());
+                                InputMode::AddTracking => {
+                                    let tracking = self.input_buffer.trim();
+                                    self.input_error = if tracking.is_empty() {
+                                        Some("Enter a tracking number to continue.".to_string())
+                                    } else if tracking.chars().any(char::is_whitespace) {
+                                        Some("Tracking numbers cannot contain spaces.".to_string())
+                                    } else if self.parcels.iter().any(|p| p.tracking_number == tracking) {
+                                        Some("This tracking number is already added.".to_string())
                                     } else {
-                                        let mut parts = trimmed.splitn(2, ' ');
-                                        let tracking =
-                                            parts.next().unwrap_or("").trim().to_string();
-                                        let description =
-                                            parts.next().unwrap_or("").trim().to_string();
-                                        if tracking.is_empty() {
-                                            self.message =
-                                                Some("Usage: <tracking> [description]".to_string());
-                                        } else if self
-                                            .parcels
-                                            .iter()
-                                            .any(|p| p.tracking_number == tracking)
-                                        {
-                                            self.message =
-                                                Some("Tracking number already exists".to_string());
-                                        } else {
-                                            let carrier =
-                                                Carrier::detect(&tracking).name().to_lowercase();
-                                            let desc = if description.is_empty() {
-                                                tracking.clone()
-                                            } else {
-                                                description
-                                            };
-                                            self.parcels.push(Parcel::new(tracking, desc, carrier));
-                                            save_parcels(&self.parcels)?;
-                                            self.row_errors = vec![None; self.parcels.len()];
-                                            if self.table_state.selected().is_none() {
-                                                self.table_state.select(Some(0));
-                                            }
-                                            self.message = Some("Parcel added".to_string());
-                                        }
+                                        None
+                                    };
+                                    if self.input_error.is_none() {
+                                        self.add_tracking = tracking.to_string();
+                                        self.input_buffer.clear();
+                                        self.input_mode = Some(InputMode::AddDescription);
                                     }
+                                    return Ok(());
+                                }
+                                InputMode::AddDescription => {
+                                    let tracking = std::mem::take(&mut self.add_tracking);
+                                    let description = self.input_buffer.trim();
+                                    let description = if description.is_empty() {
+                                        tracking.clone()
+                                    } else {
+                                        description.to_string()
+                                    };
+                                    let carrier = Carrier::detect(&tracking).name().to_lowercase();
+                                    self.parcels.push(Parcel::new(tracking, description, carrier));
+                                    save_parcels(&self.parcels)?;
+                                    self.row_errors = vec![None; self.parcels.len()];
+                                    self.table_state.select(Some(self.parcels.len() - 1));
+                                    self.message = Some("Parcel added".to_string());
+                                    self.update_added_parcel(
+                                        self.parcels.last().unwrap().clone(),
+                                        command_tx.clone(),
+                                    );
                                 }
                                 InputMode::Rename => {
                                     if let Some(idx) = self.table_state.selected() {
@@ -445,6 +467,11 @@ impl App {
                             }
                             self.input_mode = None;
                             self.input_buffer.clear();
+                        }
+                        KeyCode::BackTab if mode == InputMode::AddDescription => {
+                            self.input_buffer = std::mem::take(&mut self.add_tracking);
+                            self.input_mode = Some(InputMode::AddTracking);
+                            self.input_error = None;
                         }
                         KeyCode::Char(c) => {
                             self.input_buffer.push(c);
@@ -480,8 +507,10 @@ impl App {
                         self.start_update(command_tx.clone());
                     }
                     KeyCode::Char('a') if !self.show_details => {
-                        self.input_mode = Some(InputMode::Add);
+                        self.input_mode = Some(InputMode::AddTracking);
                         self.input_buffer.clear();
+                        self.add_tracking.clear();
+                        self.input_error = None;
                     }
                     KeyCode::Char('r') if !self.show_details => {
                         if self.table_state.selected().is_some() {
@@ -612,6 +641,9 @@ impl App {
     }
 
     fn previous(&mut self) {
+        if self.parcels.is_empty() {
+            return;
+        }
         let i = match self.table_state.selected() {
             Some(i) => {
                 if i == 0 {
@@ -626,6 +658,9 @@ impl App {
     }
 
     fn next(&mut self) {
+        if self.parcels.is_empty() {
+            return;
+        }
         let i = match self.table_state.selected() {
             Some(i) => {
                 if i >= self.parcels.len().saturating_sub(1) {
@@ -667,9 +702,82 @@ impl App {
         }
 
         self.render_help(frame, main_layout[1]);
+        if matches!(self.input_mode, Some(InputMode::AddTracking | InputMode::AddDescription)) {
+            self.render_add_modal(frame);
+        }
+    }
+
+    fn render_add_modal(&self, frame: &mut Frame) {
+        let size = frame.size();
+        let width = size.width.min(68);
+        let height = size.height.min(14);
+        let area = Rect::new(
+            size.x + (size.width - width) / 2,
+            size.y + (size.height - height) / 2,
+            width,
+            height,
+        );
+        let tracking_step = self.input_mode == Some(InputMode::AddTracking);
+        let (title, label, hint, keys) = if tracking_step {
+            (
+                "Add parcel · Step 1 of 2",
+                "Tracking number",
+                "Enter the tracking number only. Carrier is detected automatically.",
+                "Enter: Next    Esc: Cancel",
+            )
+        } else {
+            (
+                "Add parcel · Step 2 of 2",
+                "Description (optional)",
+                "Give this parcel a name, or leave blank to use its tracking number.",
+                "Enter: Add parcel    Shift+Tab: Back    Esc: Cancel",
+            )
+        };
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(Color::Cyan))
+            .title(title);
+        let inner = block.inner(area);
+        frame.render_widget(Clear, area);
+        frame.render_widget(block, area);
+        let input: String = self.input_buffer.chars().rev()
+            .take(inner.width.saturating_sub(4) as usize)
+            .collect::<Vec<_>>().into_iter().rev().collect();
+        let mut lines = vec![
+            Line::from(""),
+            Line::from(Span::styled(label, Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))),
+            Line::from(format!("> {}▏", input)),
+            Line::from(""),
+            Line::from(hint),
+            Line::from(""),
+        ];
+        if !tracking_step {
+            lines.push(Line::from(format!("Tracking: {}", self.add_tracking)));
+        }
+        if let Some(error) = &self.input_error {
+            lines.push(Line::from(Span::styled(error.as_str(), Style::default().fg(Color::Red))));
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(keys, Style::default().fg(Color::Cyan))));
+        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
     }
 
     fn render_table(&mut self, frame: &mut Frame, area: Rect) {
+        if self.parcels.is_empty() {
+            let empty = Paragraph::new("No parcels tracked. Press a to add your first parcel.")
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .title("Parcels")
+                        .border_type(BorderType::Rounded),
+                )
+                .alignment(Alignment::Center)
+                .wrap(Wrap { trim: true });
+            frame.render_widget(empty, area);
+            return;
+        }
+
         let header_cells = ["#", "Status", "Description", "Tracking", "ETA"]
             .iter()
             .map(|h| {
@@ -700,7 +808,7 @@ impl App {
                 let status = format!("{} {}", parcel.status_emoji(), status_text);
 
                 let spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-                let status = if self.updating_index == Some(i) {
+                let status = if self.updating_index == Some(i) || self.updating_added.contains(&parcel.id) {
                     format!("{} {}", spinner[self.spinner_tick], status)
                 } else if self.row_errors.get(i).and_then(|e| e.as_ref()).is_some() {
                     format!("✗ {}", status)
@@ -959,7 +1067,7 @@ impl App {
     fn render_help(&self, frame: &mut Frame, area: Rect) {
         let status = if let Some(mode) = self.input_mode {
             match mode {
-                InputMode::Add => format!("Add parcel: {}", self.input_buffer),
+                InputMode::AddTracking | InputMode::AddDescription => "Adding parcel…".to_string(),
                 InputMode::Rename => format!("Rename parcel: {}", self.input_buffer),
             }
         } else if self.is_updating {

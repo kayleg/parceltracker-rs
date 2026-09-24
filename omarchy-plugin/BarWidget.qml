@@ -22,6 +22,71 @@ BarWidget {
   property bool cliMissing: false
   property string expandedId: ""
   property double nowMs: Date.now()
+  property bool adding: false
+  property string actionKind: ""
+  property string actionMessage: ""
+  property bool actionFailed: false
+  property bool refreshPending: false
+  readonly property bool busy: actionProc.running
+
+  function beginAdd() {
+    clearActionMessage.stop()
+    adding = true
+    actionMessage = ""
+    actionFailed = false
+    expandedId = ""
+    clearMap()
+    popupScroll.contentY = 0
+    Qt.callLater(function () { trackingInput.forceActiveFocus() })
+  }
+
+  function runAction(kind, args) {
+    if (busy) return
+    clearActionMessage.stop()
+    actionKind = kind
+    actionMessage = kind === "add" ? "Adding parcel and fetching tracking…"
+      : kind === "remove" ? "Removing parcel…" : "Refreshing tracking…"
+    actionFailed = false
+    // Positional arguments preserve literal user input through the login shell.
+    actionProc.command = ["bash", "-lc", 'exec parceltracker "$@" 2>&1', "parceltracker"].concat(args)
+    actionProc.running = true
+  }
+
+  function submitAdd() {
+    if (busy) return
+    var tracking = trackingInput.text.trim()
+    var error = !tracking ? "Enter a tracking number."
+      : /\s/.test(tracking) ? "Tracking numbers cannot contain spaces." : ""
+    for (var i = 0; !error && i < view.rows.length; i++)
+      if (view.rows[i].trackingNumber === tracking) error = "This parcel is already tracked."
+    if (error) {
+      actionMessage = error
+      actionFailed = true
+      trackingInput.forceActiveFocus()
+      return
+    }
+    runAction("add", ["add", "--", tracking, descriptionInput.text.trim()])
+  }
+
+  function finishAction(exitCode) {
+    actionFailed = exitCode !== 0
+    var output = actionOutput.text.trim()
+    actionMessage = output || (actionFailed ? "Command failed (exit " + exitCode + ")."
+      : "Done.")
+    if (!actionFailed && actionKind === "add") {
+      adding = false
+      trackingInput.text = ""
+      descriptionInput.text = ""
+      // A saved parcel can still have a failed tracking lookup (exit 0).
+      // Keep that warning visible instead of treating it as a clean success.
+      if (output.indexOf("Tracking updated") !== -1) clearActionMessage.restart()
+    }
+    if (!actionFailed && actionKind === "remove") {
+      expandedId = ""
+      clearMap()
+    }
+    refresh()
+  }
 
   readonly property int refreshIntervalSec: {
     var v = Number(setting("refreshIntervalSec", 60))
@@ -122,7 +187,8 @@ BarWidget {
   }
 
   function refresh() {
-    if (!statusProc.running) statusProc.running = true
+    if (statusProc.running) refreshPending = true
+    else statusProc.running = true
   }
 
   function applyStatus(raw) {
@@ -148,8 +214,7 @@ BarWidget {
   }
 
   function updateFromCarrier() {
-    if (root.bar) root.bar.run("parceltracker update")
-    updateSettle.restart()
+    runAction("update", ["update"])
   }
 
   Process {
@@ -158,6 +223,25 @@ BarWidget {
     // are found even when the shell process' own PATH lacks them.
     command: ["bash", "-lc", "parceltracker status --json"]
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.applyStatus(text) }
+    onExited: {
+      if (root.refreshPending) {
+        root.refreshPending = false
+        Qt.callLater(root.refresh)
+      }
+    }
+  }
+
+  Process {
+    id: actionProc
+    stdout: StdioCollector { id: actionOutput; waitForEnd: true }
+    onExited: function(exitCode) { root.finishAction(exitCode) }
+  }
+
+  Timer {
+    id: clearActionMessage
+    interval: 3000
+    repeat: false
+    onTriggered: root.actionMessage = ""
   }
 
   Process {
@@ -178,14 +262,6 @@ BarWidget {
     onTriggered: root.refresh()
   }
 
-  // Carrier updates take a few seconds server-side; re-read once they settle.
-  Timer {
-    id: updateSettle
-    interval: 8000
-    repeat: false
-    onTriggered: root.refresh()
-  }
-
   // Minimal theme-native text button; deliberately self-contained rather
   // than depending on panel form controls whose contracts may shift.
   component ActionChip: Rectangle {
@@ -194,6 +270,10 @@ BarWidget {
     property bool interactive: true
     signal activated()
     opacity: interactive ? 1 : 0.5
+    activeFocusOnTab: interactive && visible
+    Keys.onReturnPressed: if (interactive) activated()
+    Keys.onEnterPressed: if (interactive) activated()
+    Keys.onSpacePressed: if (interactive) activated()
     implicitWidth: chipText.implicitWidth + Style.space(16)
     implicitHeight: chipText.implicitHeight + Style.space(10)
     radius: Style.cornerRadius > 0 ? Math.min(Style.cornerRadius, height / 2) : 4
@@ -201,7 +281,8 @@ BarWidget {
       ? Qt.rgba(Color.popups.text.r, Color.popups.text.g, Color.popups.text.b, 0.12)
       : "transparent"
     border.width: 1
-    border.color: Qt.rgba(Color.popups.text.r, Color.popups.text.g, Color.popups.text.b, 0.35)
+    border.color: activeFocus ? Color.accent
+      : Qt.rgba(Color.popups.text.r, Color.popups.text.g, Color.popups.text.b, 0.35)
     Text {
       id: chipText
       anchors.centerIn: parent
@@ -257,19 +338,95 @@ BarWidget {
     bar: root.bar
     owner: root
     contentWidth: Style.space(340)
-    contentHeight: Math.min(col.implicitHeight + padding * 2, Style.space(620))
-    onOpenChanged: if (open) { root.expandedId = ""; root.clearMap(); root.refresh() }
+    contentHeight: fittedContentHeight(col.implicitHeight, Style.space(620))
+    onOpenChanged: if (open) {
+      root.expandedId = ""; root.clearMap(); root.refresh()
+      if (root.adding) Qt.callLater(function () { trackingInput.forceActiveFocus() })
+    }
+
+    Flickable {
+      id: popupScroll
+      anchors.fill: parent
+      contentHeight: col.implicitHeight
+      clip: true
+      boundsBehavior: Flickable.StopAtBounds
+    }
 
     Column {
       id: col
-      width: detail.contentWidth - detail.padding * 2
+      parent: popupScroll.contentItem
+      width: popupScroll.width
       spacing: Style.spacing.lg
+
+      ActionChip {
+        visible: !root.adding && !root.cliMissing
+        label: "Add parcel"
+        interactive: !root.busy && root.loaded
+        onActivated: root.beginAdd()
+      }
+
+      Column {
+        visible: root.adding
+        width: parent.width
+        spacing: Style.spacing.sm
+        Text {
+          text: "Add parcel"
+          color: Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: Style.font.subtitle
+          font.bold: true
+        }
+        TextField {
+          id: trackingInput
+          width: parent.width
+          foreground: Color.popups.text
+          placeholderText: "Tracking number (required)"
+          enabled: !root.busy
+          onAccepted: descriptionInput.forceActiveFocus()
+          KeyNavigation.tab: descriptionInput
+          Keys.onEscapePressed: root.adding = false
+        }
+        TextField {
+          id: descriptionInput
+          width: parent.width
+          foreground: Color.popups.text
+          placeholderText: "Description (optional)"
+          enabled: !root.busy
+          onAccepted: root.submitAdd()
+          KeyNavigation.backtab: trackingInput
+          Keys.onEscapePressed: root.adding = false
+        }
+        Row {
+          spacing: Style.spacing.sm
+          ActionChip {
+            label: root.busy ? "Adding…" : "Add and track"
+            interactive: !root.busy
+            onActivated: root.submitAdd()
+          }
+          ActionChip {
+            label: "Cancel"
+            interactive: !root.busy
+            onActivated: { root.adding = false; root.actionMessage = "" }
+          }
+        }
+      }
+
+      Text {
+        visible: root.actionMessage !== ""
+        width: parent.width
+        text: root.actionMessage
+        textFormat: Text.PlainText
+        wrapMode: Text.WrapAnywhere
+        color: root.actionFailed ? Color.urgent : Color.popups.text
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
+      }
 
       // ------------------------------------------------------------- hero
       Row {
         width: parent.width
         spacing: Style.spacing.xxl
-        visible: root.view.hero !== null
+        visible: !root.adding && root.view.hero !== null
 
         Text {
           anchors.verticalCenter: parent.verticalCenter
@@ -300,7 +457,7 @@ BarWidget {
       Row {
         width: parent.width
         spacing: Style.spacing.sm
-        visible: root.view.hero === null
+        visible: !root.adding && root.view.hero === null
         Text {
           text: root.cliMissing ? "parceltracker CLI not installed"
             : (!root.loaded ? "Loading…" : "No parcels tracked")
@@ -322,19 +479,20 @@ BarWidget {
         }
       }
       Text {
-        visible: root.view.hero === null && (root.loaded || root.cliMissing)
+        visible: !root.adding && root.view.hero === null && (root.loaded || root.cliMissing)
         text: root.cliMissing
           ? "or follow the manual install in the plugin README"
-          : "parceltracker add <tracking> [description]"
+          : "Use Add parcel to track your first shipment."
         color: Qt.rgba(Color.popups.text.r, Color.popups.text.g, Color.popups.text.b, 0.6)
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
       }
 
-      PanelSeparator { visible: root.view.count > 0; foreground: Color.popups.text }
+      PanelSeparator { visible: !root.adding && root.view.count > 0; foreground: Color.popups.text }
 
       // ------------------------------------------------------- parcel rows
       Column {
+        visible: !root.adding
         width: parent.width
         spacing: Style.spacing.sm
         Repeater {
@@ -558,20 +716,26 @@ BarWidget {
                 label: "Open " + rowRoot.modelData.carrier + " tracking"
                 onActivated: { root.openTracking(rowRoot.modelData.trackingUrl); detail.open = false }
               }
+              ActionChip {
+                label: "Remove parcel"
+                interactive: !root.busy
+                onActivated: root.runAction("remove", ["remove", "--tracking", "--", rowRoot.modelData.trackingNumber])
+              }
             }
           }
         }
       }
 
-      PanelSeparator { visible: root.view.count > 0; foreground: Color.popups.text }
+      PanelSeparator { visible: !root.adding && root.view.count > 0; foreground: Color.popups.text }
 
       // ------------------------------------------------------------ footer
       Flow {
+        visible: !root.adding
         width: parent.width
         spacing: Style.spacing.sm
         ActionChip {
-          label: updateSettle.running ? "Refreshing…" : "Refresh from carrier"
-          interactive: !updateSettle.running
+          label: root.busy && root.actionKind === "update" ? "Refreshing…" : "Refresh from carrier"
+          interactive: !root.busy && !root.cliMissing
           onActivated: root.updateFromCarrier()
         }
         ActionChip {

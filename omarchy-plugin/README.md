@@ -21,6 +21,10 @@ the bar in minimal mode (status icon only, toggleable from the popup):
   Expanding a row shows its checkpoint timeline and a route map — stops
   connected by arcs, current position highlighted, OpenStreetMap tiles
   recolored to match the active theme (light or dark, automatically).
+- **Manage parcels**: choose **Add parcel**, enter a tracking number and an
+  optional description, then **Add and track**. Tracking is fetched immediately.
+  Expand a shipment and choose **Remove parcel** to stop tracking it. The popup
+  shows progress/errors and refreshes the list when each command finishes.
 - **Theme-native**: every color comes from the live Omarchy theme;
   switching themes restyles the badge, popup, and map on the spot.
 
@@ -60,7 +64,7 @@ contributors, geocoding by Nominatim.
 omarchy plugin add https://github.com/kayleg/omarchy-parcel.git --enable
 ```
 
-Then add parcels:
+Click the bar widget and choose **Add parcel**, or use the CLI:
 
 ```bash
 parceltracker add <tracking-number> "New keyboard"
@@ -87,6 +91,22 @@ cleanup.
 | `themedMap` | true | Recolor map tiles to the theme (off = standard OSM colors) |
 
 ## Development
+
+The popup management controls require the CLI from this working tree
+(`remove --tracking` targets an exact tracking number, including numeric ones).
+Install it from the `parceltracker-rs` repository root:
+
+```bash
+cargo install --path . --locked
+```
+
+The pinned CLI release above and in `install-cli.sh` predates these controls;
+update both pins to the published CLI commit when releasing this plugin change.
+
+In the add form, Enter moves from tracking number to description, then submits.
+Tab / Shift+Tab moves between fields; Escape or **Cancel** closes the form.
+New parcels remain saved if the initial tracking lookup fails, with the CLI's
+warning shown in the popup. Long parcel lists and messages scroll within the popup.
 
 Model logic is pure JavaScript shared with a node test suite:
 

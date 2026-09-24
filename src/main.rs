@@ -14,6 +14,7 @@ mod models;
 #[allow(dead_code)]
 mod storage;
 mod tui;
+mod tracking;
 mod bar;
 
 use api::Client as ApiClient;
@@ -48,6 +49,10 @@ enum Commands {
     Remove {
         /// Position number or tracking number
         identifier: String,
+
+        /// Match an exact tracking number, never a list position
+        #[arg(long)]
+        tracking: bool,
     },
 
     /// Rename a parcel
@@ -114,7 +119,10 @@ async fn main() -> Result<()> {
             tracking,
             description,
         }) => add_parcel(tracking, description.unwrap_or_default()).await,
-        Some(Commands::Remove { identifier }) => remove_parcel_cmd(&identifier).await,
+        Some(Commands::Remove {
+            identifier,
+            tracking,
+        }) => remove_parcel_cmd(&identifier, tracking).await,
         Some(Commands::Rename {
             identifier,
             new_description,
@@ -139,15 +147,6 @@ async fn main() -> Result<()> {
 
 async fn run_tui() -> Result<()> {
     let parcels = load_parcels()?;
-
-    if parcels.is_empty() {
-        println!(
-            "{}",
-            "No parcels tracked. Use 'parceltracker add <tracking> [description]' to add one."
-                .yellow()
-        );
-        return Ok(());
-    }
 
     let mut app = tui::App::new(parcels)?;
     app.run()?;
@@ -191,16 +190,33 @@ async fn add_parcel(tracking: String, description: String) -> Result<()> {
         carrier.name().yellow()
     );
 
-    // Optionally register with API immediately
-    println!("Run 'parceltracker update' to fetch tracking information.");
+    println!("{} Fetching tracking information...", "⟳".cyan());
+    let parcel = parcels.last_mut().unwrap();
+    match tracking::fetch_new_parcel(parcel).await {
+        Ok(()) => {
+            save_parcels(&parcels)?;
+            println!("{} Tracking updated", "✓".green());
+        }
+        Err(error) => {
+            eprintln!("{} Parcel saved, but tracking update failed: {}", "⚠".yellow(), error);
+        }
+    }
 
     Ok(())
 }
 
-async fn remove_parcel_cmd(identifier: &str) -> Result<()> {
+async fn remove_parcel_cmd(identifier: &str, exact_tracking: bool) -> Result<()> {
     let mut parcels = load_parcels()?;
 
-    match remove_parcel(&mut parcels, identifier)? {
+    let removed = if exact_tracking {
+        parcels
+            .iter()
+            .position(|p| p.tracking_number == identifier)
+            .map(|index| parcels.remove(index))
+    } else {
+        remove_parcel(&mut parcels, identifier)?
+    };
+    match removed {
         Some(parcel) => {
             save_parcels(&parcels)?;
             println!(
@@ -211,6 +227,9 @@ async fn remove_parcel_cmd(identifier: &str) -> Result<()> {
             );
         }
         None => {
+            if exact_tracking {
+                anyhow::bail!("Parcel not found: {}", identifier);
+            }
             println!(
                 "{} Parcel not found: {}",
                 "✗".red().bold(),
