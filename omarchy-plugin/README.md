@@ -41,7 +41,7 @@ it yourself:
 ```bash
 cargo install --locked \
   --git https://github.com/kayleg/parceltracker-rs \
-  --rev 07920e240c16ed58421403b1d1bd98c9787ff751
+  --rev 8e39661bd2a80f799a5f882a99da46c9573fd399
 ```
 
 The commit is pinned (and dependencies locked) so the source this
@@ -100,8 +100,8 @@ Install it from the `parceltracker-rs` repository root:
 cargo install --path . --locked
 ```
 
-The pinned CLI release above and in `install-cli.sh` predates these controls;
-update both pins to the published CLI commit when releasing this plugin change.
+When the CLI changes, update the pinned commit above and in `install-cli.sh`
+to the published CLI commit in the same plugin release.
 
 In the add form, Enter moves from tracking number to description, then submits.
 Tab / Shift+Tab moves between fields; Escape or **Cancel** closes the form.

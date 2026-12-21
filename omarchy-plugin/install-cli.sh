@@ -8,7 +8,7 @@ REPO="https://github.com/kayleg/parceltracker-rs"
 # Pinned commit + locked dependencies so the source reviewed for the
 # marketplace listing cannot change underneath it. Bump REV in a new
 # plugin commit whenever the CLI is intentionally updated.
-REV="07920e240c16ed58421403b1d1bd98c9787ff751"
+REV="8e39661bd2a80f799a5f882a99da46c9573fd399"
 
 echo "Installing the parceltracker CLI from $REPO@${REV:0:12}"
 echo
