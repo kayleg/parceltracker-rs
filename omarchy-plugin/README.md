@@ -41,7 +41,7 @@ it yourself:
 ```bash
 cargo install --locked \
   --git https://github.com/kayleg/parceltracker-rs \
-  --rev 8e39661bd2a80f799a5f882a99da46c9573fd399
+  --rev a6302325b2a1210a74c2f262c65a801f89cc3d2d
 ```
 
 The commit is pinned (and dependencies locked) so the source this
