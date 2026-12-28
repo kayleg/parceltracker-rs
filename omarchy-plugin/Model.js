@@ -53,7 +53,8 @@ function carrierMonogram(carrier) {
     "DHL": "DHL",
     "Canada Post": "CP",
     "OnTrac": "OT",
-    "Amazon": "AMZ"
+    "Amazon": "AMZ",
+    "Alliance": "AAF"
   }
   return map[carrier] || "PKG"
 }

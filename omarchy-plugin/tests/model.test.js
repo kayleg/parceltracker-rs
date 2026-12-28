@@ -75,6 +75,7 @@ test("carrier monograms", () => {
   assert.strictEqual(Model.carrierMonogram("FedEx"), "FDX")
   assert.strictEqual(Model.carrierMonogram("Canada Post"), "CP")
   assert.strictEqual(Model.carrierMonogram("Amazon"), "AMZ")
+  assert.strictEqual(Model.carrierMonogram("Alliance"), "AAF")
   assert.strictEqual(Model.carrierMonogram("Pigeon Express"), "PKG")
 })
 

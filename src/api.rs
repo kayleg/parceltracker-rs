@@ -46,6 +46,7 @@ pub fn get_carrier_code(carrier: &Carrier) -> i32 {
         Carrier::CanadaPost => 100007,
         Carrier::OnTrac => 100008,
         Carrier::Amazon => 0, // no 17track support; served by carriers/amazon.rs
+        Carrier::Alliance => 0, // no 17track support; served by carriers/alliance.rs
         Carrier::Unknown => 0,
     }
 }
@@ -68,13 +69,14 @@ pub async fn register_parcels(
             "canada_post" | "canadapost" => Carrier::CanadaPost,
             "ontrac" => Carrier::OnTrac,
             "amazon" => Carrier::Amazon,
+            "alliance" => Carrier::Alliance,
             "auto" => Carrier::detect(&p.tracking_number),
             _ => Carrier::detect(&p.tracking_number),
         };
 
-        // Amazon is excluded like Unknown: 17track cannot track TBA
-        // numbers; those parcels are served by the built-in provider.
-        if carrier != Carrier::Unknown && carrier != Carrier::Amazon {
+        // Amazon and Alliance are excluded like Unknown: 17track cannot
+        // track them; those parcels are served by built-in providers.
+        if !matches!(carrier, Carrier::Unknown | Carrier::Amazon | Carrier::Alliance) {
             requests.push(serde_json::json!({
                 "number": p.tracking_number,
                 "carrier": get_carrier_code(&carrier)
@@ -139,6 +141,7 @@ pub fn get_tracking_url(carrier: &Carrier, tracking_number: &str) -> Option<Stri
             "https://track.amazon.com/tracking/{}",
             tracking_number
         )),
+        Carrier::Alliance => Some(crate::carriers::alliance::ship_info_url(tracking_number)),
         Carrier::Unknown => None,
     }
 }
@@ -222,6 +225,7 @@ impl Client {
             "canada_post" | "canadapost" => Carrier::CanadaPost,
             "ontrac" => Carrier::OnTrac,
             "amazon" => Carrier::Amazon,
+            "alliance" => Carrier::Alliance,
             "auto" => Carrier::detect(&parcel.tracking_number),
             _ => Carrier::detect(&parcel.tracking_number),
         };
@@ -235,6 +239,11 @@ impl Client {
         if carrier == Carrier::Amazon {
             return Err(anyhow!(
                 "17track does not support Amazon Logistics (TBA) numbers"
+            ));
+        }
+        if carrier == Carrier::Alliance {
+            return Err(anyhow!(
+                "17track does not support Alliance Air Freight waybills"
             ));
         }
 

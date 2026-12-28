@@ -1,8 +1,8 @@
 // Tracking providers beyond the 17track aggregator. Amazon Logistics
-// (TBA…) has no aggregator coverage but does have a public
-// recipient-facing endpoint, so those parcels are always served
-// first-party with no credentials; every other carrier goes through
-// 17track (src/api.rs).
+// (TBA…) and Alliance Air Freight (LTL freight waybills) have no
+// aggregator coverage but do have public recipient-facing trackers, so
+// those parcels are always served first-party with no credentials;
+// every other carrier goes through 17track (src/api.rs).
 //
 // A provider returns a plain TrackingInfo whose status_code uses the
 // same vocabulary 17track does ("InTransit", "OutForDelivery",
@@ -10,6 +10,7 @@
 // classifies by sniffing that text, so emitting the shared vocabulary is
 // what keeps the TUI and Omarchy widget working unchanged.
 
+pub mod alliance;
 pub mod amazon;
 
 use anyhow::Result;
@@ -19,12 +20,14 @@ use crate::models::{Carrier, Config, TrackingInfo};
 
 pub enum FirstParty {
     Amazon(amazon::Amazon),
+    Alliance(alliance::Alliance),
 }
 
 impl FirstParty {
     pub fn name(&self) -> &'static str {
         match self {
             FirstParty::Amazon(_) => "Amazon",
+            FirstParty::Alliance(_) => "Alliance WorldTrak",
         }
     }
 
@@ -35,6 +38,7 @@ impl FirstParty {
     ) -> Result<TrackingInfo> {
         match self {
             FirstParty::Amazon(p) => p.track(http, tracking_number).await,
+            FirstParty::Alliance(p) => p.track(http, tracking_number).await,
         }
     }
 }
@@ -43,6 +47,7 @@ impl FirstParty {
 pub fn for_carrier(carrier: &Carrier, _config: &Config) -> Option<FirstParty> {
     match carrier {
         Carrier::Amazon => Some(FirstParty::Amazon(amazon::Amazon)),
+        Carrier::Alliance => Some(FirstParty::Alliance(alliance::Alliance)),
         _ => None,
     }
 }

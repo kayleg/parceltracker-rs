@@ -43,6 +43,11 @@ enum Commands {
 
         /// Optional description
         description: Option<String>,
+
+        /// Carrier, when it can't be detected from the number
+        /// (ups, fedex, usps, dhl, canada_post, ontrac, amazon, alliance)
+        #[arg(long)]
+        carrier: Option<String>,
     },
 
     /// Remove a parcel
@@ -118,7 +123,8 @@ async fn main() -> Result<()> {
         Some(Commands::Add {
             tracking,
             description,
-        }) => add_parcel(tracking, description.unwrap_or_default()).await,
+            carrier,
+        }) => add_parcel(tracking, description.unwrap_or_default(), carrier).await,
         Some(Commands::Remove {
             identifier,
             tracking,
@@ -154,7 +160,7 @@ async fn run_tui() -> Result<()> {
     Ok(())
 }
 
-async fn add_parcel(tracking: String, description: String) -> Result<()> {
+async fn add_parcel(tracking: String, description: String, carrier: Option<String>) -> Result<()> {
     let mut parcels = load_parcels()?;
 
     // Check for duplicates
@@ -166,7 +172,16 @@ async fn add_parcel(tracking: String, description: String) -> Result<()> {
         return Ok(());
     }
 
-    let carrier = Carrier::detect(&tracking);
+    let carrier = match carrier {
+        Some(name) => match Carrier::from_key(&name) {
+            Some(c) => c,
+            None => anyhow::bail!(
+                "Unknown carrier '{}'. Use one of: ups, fedex, usps, dhl, canada_post, ontrac, amazon, alliance",
+                name
+            ),
+        },
+        None => Carrier::detect(&tracking),
+    };
     let parcel = Parcel::new(
         tracking.clone(),
         description.clone(),
@@ -454,9 +469,9 @@ fn config_cmd(track17_key: Option<String>) -> Result<()> {
 
     print_config_summary(&config);
     println!(
-        "\nAmazon (TBA…) parcels are tracked via track.amazon.com with no
-key; every other carrier uses 17track. Run `parceltracker setup`
-for a guided walkthrough."
+        "\nAmazon (TBA…) parcels are tracked via track.amazon.com and Alliance
+freight waybills via its WorldTrak portal, with no key; every other
+carrier uses 17track. Run `parceltracker setup` for a guided walkthrough."
     );
     Ok(())
 }
@@ -464,6 +479,7 @@ for a guided walkthrough."
 pub(crate) fn print_config_summary(config: &models::Config) {
     let set_or_dash = |v: &Option<String>| if v.is_some() { "set".green() } else { "—".dimmed() };
     println!("  Amazon (TBA…): {}", "built-in, no key needed".green());
+    println!("  Alliance:      {}", "built-in, no key needed (add with --carrier alliance)".green());
     println!("  17track key:   {}", set_or_dash(&config.track17_api_key));
 }
 

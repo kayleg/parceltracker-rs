@@ -94,6 +94,12 @@ parceltracker status --json     # Machine-readable status document
 - Amazon Logistics: `TBA` prefix + 10-15 digits — tracked via the public
   track.amazon.com recipient endpoint, no key needed (unofficial, so it
   may need a parser update if Amazon changes the response)
+- Alliance Air Freight & Logistics (LTL / pallet freight, e.g. Zia Tile):
+  waybill numbers aren't detectable, so add them with
+  `parceltracker add <waybill> "desc" --carrier alliance`. Tracked by
+  reading the public WorldTrak shipment page (status, ship date, ETA,
+  proof of delivery), no key needed; unofficial, so it may need a parser
+  update if the portal changes
 - UPS: `1Z` prefix + 16 alphanumeric
 - FedEx: 12, 15, 20, 22, or 34 digits
 - DHL: 10 digits or JJ/JD/JM prefix

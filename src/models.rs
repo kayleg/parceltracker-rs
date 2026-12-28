@@ -70,6 +70,7 @@ pub enum Carrier {
     CanadaPost,
     OnTrac,
     Amazon,
+    Alliance,
     Unknown,
 }
 
@@ -83,7 +84,24 @@ impl Carrier {
             Carrier::CanadaPost => "Canada Post",
             Carrier::OnTrac => "OnTrac",
             Carrier::Amazon => "Amazon",
+            Carrier::Alliance => "Alliance",
             Carrier::Unknown => "Unknown",
+        }
+    }
+
+    /// The carrier for a stored / user-given key ("fedex", "alliance", …),
+    /// or None for "auto", "unknown" and anything unrecognized.
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key.to_lowercase().replace([' ', '-'], "_").as_str() {
+            "ups" => Some(Carrier::UPS),
+            "fedex" => Some(Carrier::FedEx),
+            "usps" => Some(Carrier::USPS),
+            "dhl" => Some(Carrier::DHL),
+            "canada_post" | "canadapost" => Some(Carrier::CanadaPost),
+            "ontrac" => Some(Carrier::OnTrac),
+            "amazon" => Some(Carrier::Amazon),
+            "alliance" => Some(Carrier::Alliance),
+            _ => None,
         }
     }
 
@@ -313,6 +331,7 @@ impl Parcel {
             "canada_post" | "canadapost" => Carrier::CanadaPost,
             "ontrac" => Carrier::OnTrac,
             "amazon" => Carrier::Amazon,
+            "alliance" => Carrier::Alliance,
             _ => Carrier::detect(&self.tracking_number),
         }
     }
