@@ -11,6 +11,16 @@ use crate::bar::{format_eta_smart, resolve_bar_parcel};
 ///
 /// The document is a stable contract consumed by the Omarchy shell plugin
 /// (omarchy-plugin/Model.js): bump `version` on breaking changes.
+///
+/// `cliApi` is separate: the level of the *command line* the widget drives
+/// (add/remove/update arguments). Bump CLI_API whenever the widget starts
+/// relying on a new command or flag, and raise REQUIRED_CLI_API in
+/// Model.js to match, so a widget paired with an older CLI offers an
+/// update instead of failing. Absent (CLIs before this field) means 1.
+///   1: status/select/update only
+///   2: `add -- <tracking> [desc]`, `remove --tracking -- <tracking>`,
+///      `add --carrier`
+pub const CLI_API: u32 = 2;
 pub fn build_json(parcels: &[Parcel], selected: Option<&str>, now: DateTime<Utc>) -> Value {
     let items: Vec<Value> = parcels
         .iter()
@@ -48,6 +58,7 @@ pub fn build_json(parcels: &[Parcel], selected: Option<&str>, now: DateTime<Utc>
 
     json!({
         "version": 1,
+        "cliApi": CLI_API,
         "generatedAt": now.to_rfc3339(),
         "selected": selected,
         "parcels": items,
@@ -117,6 +128,7 @@ mod tests {
         );
 
         assert_eq!(doc["version"], 1);
+        assert_eq!(doc["cliApi"], CLI_API);
         assert_eq!(doc["selected"], "1Z999AA10123456784");
         let items = doc["parcels"].as_array().unwrap();
         assert_eq!(items.len(), 4);

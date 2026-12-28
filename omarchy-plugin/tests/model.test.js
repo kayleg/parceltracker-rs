@@ -30,6 +30,14 @@ test("parseStatus accepts v1 documents and rejects garbage", () => {
   assert.strictEqual(Model.parseStatus({}), null)
 })
 
+test("cliOutdated: documents without cliApi come from a CLI too old to manage parcels", () => {
+  assert.strictEqual(Model.cliOutdated({ version: 1, parcels: [] }), true)
+  assert.strictEqual(Model.cliOutdated({ version: 1, cliApi: 1, parcels: [] }), true)
+  assert.strictEqual(Model.cliOutdated({ version: 1, cliApi: 2, parcels: [] }), false)
+  assert.strictEqual(Model.cliOutdated({ version: 1, cliApi: 3, parcels: [] }), false)
+  assert.strictEqual(Model.cliOutdated(null), false)
+})
+
 test("ordering: soonest ETA first, no-ETA after, delivered last", () => {
   const view = Model.buildView(rich, NOW)
   assert.deepStrictEqual(

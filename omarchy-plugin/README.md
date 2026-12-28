@@ -47,7 +47,10 @@ cargo install --locked \
 The commit is pinned (and dependencies locked) so the source this
 listing was reviewed against cannot change underneath it; the pin is
 bumped in a new plugin release whenever the CLI is intentionally
-updated.
+updated. If the installed CLI is too old for the widget's add/remove
+controls (it reports its command-line level as `cliApi` in
+`status --json`), the popup disables them and offers **Update CLI**,
+which runs the same pinned install.
 
 Amazon (TBA…) parcels track out of the box with no API key; other
 carriers (FedEx, UPS, USPS, DHL, …) need a 17track API key — run
@@ -101,7 +104,9 @@ cargo install --path . --locked
 ```
 
 When the CLI changes, update the pinned commit above and in `install-cli.sh`
-to the published CLI commit in the same plugin release.
+to the published CLI commit in the same plugin release. If the widget starts
+using a new CLI command or flag, bump `CLI_API` in `src/jsonout.rs` and
+`REQUIRED_CLI_API` in `Model.js` together.
 
 In the add form, Enter moves from tracking number to description, then submits.
 Tab / Shift+Tab moves between fields; Escape or **Cancel** closes the form.

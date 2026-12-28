@@ -2,6 +2,17 @@
 // widget and the node test suite (node tests/model.test.js). Pure functions
 // over the `parceltracker status --json` document (version 1). No Qt APIs.
 
+// Command-line API level this widget drives (see CLI_API in
+// src/jsonout.rs). The parcel management chips call `remove --tracking`,
+// which older CLIs reject; documents without cliApi come from those.
+var REQUIRED_CLI_API = 2
+
+function cliOutdated(doc) {
+  if (!doc) return false
+  var level = typeof doc.cliApi === "number" ? doc.cliApi : 1
+  return level < REQUIRED_CLI_API
+}
+
 function parseStatus(raw) {
   var doc = typeof raw === "string" ? JSON.parse(raw) : raw
   if (!doc || doc.version !== 1 || !Array.isArray(doc.parcels)) return null
@@ -368,6 +379,7 @@ if (typeof module !== "undefined" && module.exports)
   module.exports = {
     shellQuote: shellQuote,
     parseStatus: parseStatus,
+    cliOutdated: cliOutdated,
     stateRole: stateRole,
     stateGlyph: stateGlyph,
     stateLabel: stateLabel,

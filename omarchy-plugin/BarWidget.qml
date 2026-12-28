@@ -20,6 +20,9 @@ BarWidget {
   property var view: Model.buildView(null, Date.now())
   property bool loaded: false
   property bool cliMissing: false
+  // The CLI answers status but predates commands the management chips
+  // use (e.g. `remove --tracking`); offer the pinned install as an update.
+  property bool cliOutdated: false
   property string expandedId: ""
   property double nowMs: Date.now()
   property bool adding: false
@@ -202,10 +205,21 @@ BarWidget {
       var doc = Model.parseStatus(raw)
       if (doc === null) return
       cliMissing = false
+      cliOutdated = Model.cliOutdated(doc)
       nowMs = Date.now()
       view = Model.buildView(doc, nowMs)
       loaded = true
     } catch (e) { /* keep last good view */ }
+  }
+
+  // Runs install-cli.sh in a floating terminal so the cargo build is
+  // visible and attributable to the user. It installs the pinned commit,
+  // so it serves both a first install and an update of an older CLI.
+  function runInstaller() {
+    if (root.bar)
+      root.bar.run("omarchy launch or focus tui --app-id=org.omarchy.parcel-install bash "
+                   + Model.shellQuote(Qt.resolvedUrl("install-cli.sh").toString().replace(/^file:\/\//, "")))
+    detail.open = false
   }
 
   function openTracking(url) {
@@ -361,8 +375,23 @@ BarWidget {
       ActionChip {
         visible: !root.adding && !root.cliMissing
         label: "Add parcel"
-        interactive: !root.busy && root.loaded
+        interactive: !root.busy && root.loaded && !root.cliOutdated
         onActivated: root.beginAdd()
+      }
+
+      Text {
+        visible: root.cliOutdated && !root.adding
+        width: parent.width
+        wrapMode: Text.WordWrap
+        text: "The parceltracker CLI is out of date for this widget; adding and removing parcels need an update."
+        color: Color.popups.text
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
+      }
+      ActionChip {
+        visible: root.cliOutdated && !root.adding
+        label: "Update CLI"
+        onActivated: root.runInstaller()
       }
 
       Column {
@@ -466,17 +495,11 @@ BarWidget {
           font.pixelSize: Style.font.subtitle
         }
       }
-      // One-click CLI install: runs install-cli.sh in a floating terminal
-      // so the cargo build is visible and attributable to the user.
+      // One-click CLI install (see runInstaller).
       ActionChip {
         visible: root.cliMissing
         label: "Install CLI"
-        onActivated: {
-          if (root.bar)
-            root.bar.run("omarchy launch or focus tui --app-id=org.omarchy.parcel-install bash "
-                         + Model.shellQuote(Qt.resolvedUrl("install-cli.sh").toString().replace(/^file:\/\//, "")))
-          detail.open = false
-        }
+        onActivated: root.runInstaller()
       }
       Text {
         visible: !root.adding && root.view.hero === null && (root.loaded || root.cliMissing)
@@ -718,7 +741,7 @@ BarWidget {
               }
               ActionChip {
                 label: "Remove parcel"
-                interactive: !root.busy
+                interactive: !root.busy && !root.cliOutdated
                 onActivated: root.runAction("remove", ["remove", "--tracking", "--", rowRoot.modelData.trackingNumber])
               }
             }
